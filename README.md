@@ -10,31 +10,42 @@ Ein leistungsstarker, interaktiver Netzwerkscanner in Go mit einer modernen Bubb
 - **Integrierter Portscanner**: Scannt gängige und IoT-spezifische Ports für ausgewählte Geräte.
 - **Interaktive TUI**: Moderne Split-View-Oberfläche mit Emojis und Fortschrittsanzeige.
 - **Flexibel**: Konfigurierbare IP-Ranges (CIDR) und Filterung nach Herstellern.
-- **Plattformübergreifend**: Unterstützt Linux (empfohlen), macOS und Windows (eingeschränkt bei ARP).
+- **Plattformübergreifend**: Vollständige Geräte-Discovery unter Linux und macOS; unter Windows steht nur der Portscanner zur Verfügung.
+- **macOS-App**: Doppelklickbares Bundle, das den Scanner in einem halbtransparenten Terminal-Fenster mit Blur startet.
 
 ## Installation
 
 ### Voraussetzungen
 - Go 1.26 oder höher
-- Root-Rechte (für ARP-Scanning)
+- Linux: Root-Rechte (ARP-Scanning nutzt dort Raw Sockets)
+- macOS: keine Sonderrechte nötig
 
 ### Build
 ```bash
 go build -o network-scanner
 ```
 
+### macOS-App bauen
+```bash
+./packaging/build-app.sh
+```
+Erzeugt `dist/Network Scanner.app` — doppelklickbar, öffnet ein eigenes
+Terminal-Fenster mit halbtransparentem, unscharf hinterlegtem Profil.
+Zum Installieren einfach nach `/Applications` ziehen.
+
 ## Nutzung
 
-Starten Sie den Scanner mit Root-Rechten:
-
-```bash
-sudo ./network-scanner -i <interface>
-```
-
-Beispiel:
+**Linux** (Root erforderlich):
 ```bash
 sudo ./network-scanner -i eth0
 ```
+
+**macOS** (ohne sudo):
+```bash
+./network-scanner -i en0
+```
+
+Ohne `-i` wird das erste aktive Interface mit IPv4-Adresse automatisch gewählt.
 
 ### Tastenkürzel
 - `s`: Netzwerk-Scan starten
@@ -51,8 +62,11 @@ sudo ./network-scanner -i eth0
 - **Sprache**: Go (Golang)
 - **TUI Framework**: [Bubble Tea](https://github.com/charmbracelet/bubbletea)
 - **Styling**: [Lip Gloss](https://github.com/charmbracelet/lipgloss)
-- **Netzwerk**: 
-  - `mdlayher/arp` für ARP-Pakete
+- **Netzwerk**:
+  - Linux: `mdlayher/arp` für ARP-Pakete über Raw Sockets (AF_PACKET)
+  - macOS: UDP-Probes füllen den Kernel-ARP-Cache, der anschließend ausgelesen
+    wird — dieser Weg kommt ohne Root-Rechte aus, weil AF_PACKET dort nicht
+    existiert
   - `grandcat/zeroconf` für mDNS Discovery
 
 ## Release-Pipeline

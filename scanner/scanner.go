@@ -42,7 +42,16 @@ type Scanner struct {
 // NewScanner erstellt einen neuen Scanner für das angegebene Interface.
 // Wenn target empty ist, wird das Subnetz des Interfaces automatisch erkannt.
 func NewScanner(ifaceName string, target string) (*Scanner, error) {
-	iface, err := net.InterfaceByName(ifaceName)
+	var (
+		iface *net.Interface
+		err   error
+	)
+
+	if ifaceName == "" {
+		iface, err = defaultInterface()
+	} else {
+		iface, err = net.InterfaceByName(ifaceName)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -73,13 +82,45 @@ func NewScanner(ifaceName string, target string) (*Scanner, error) {
 	}
 
 	if !prefix.IsValid() {
-		return nil, fmt.Errorf("konnte kein passendes Netzwerk für Interface %s finden", ifaceName)
+		return nil, fmt.Errorf("konnte kein passendes Netzwerk für Interface %s finden", iface.Name)
 	}
 
 	return &Scanner{
 		Interface: iface,
 		Target:    prefix,
 	}, nil
+}
+
+// defaultInterface wählt das erste aktive, nicht-Loopback-Interface mit einer
+// IPv4-Adresse. Das erspart plattformabhängige Defaults wie eth0 bzw. en0.
+func defaultInterface() (*net.Interface, error) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+
+	for i := range ifaces {
+		iface := ifaces[i]
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			ipnet, ok := addr.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			if v4 := ipnet.IP.To4(); v4 != nil && !ipnet.IP.IsLinkLocalUnicast() {
+				return &iface, nil
+			}
+		}
+	}
+
+	return nil, fmt.Errorf("kein aktives Netzwerkinterface mit IPv4-Adresse gefunden")
 }
 
 // ScanPorts scannt gängige Ports eines Hosts

@@ -7,7 +7,6 @@ import (
 	"context"
 	"net"
 	"net/netip"
-	"strings"
 	"sync"
 	"time"
 
@@ -23,18 +22,10 @@ func (s *Scanner) ScanNetwork(ctx context.Context, progressCallback func()) ([]H
 	}
 	defer client.Close()
 
-	// Bestimme lokale IP, um diese beim Scan zu überspringen
-	addrs, err := s.Interface.Addrs()
+	// Bestimme lokale IPs, um diese beim Scan zu überspringen
+	localIPs, err := s.localIPv4s()
 	if err != nil {
 		return nil, err
-	}
-	localIPs := make(map[netip.Addr]bool)
-	for _, addr := range addrs {
-		if ipnet, ok := addr.(*net.IPNet); ok {
-			if ip, ok := netip.AddrFromSlice(ipnet.IP.To4()); ok {
-				localIPs[ip] = true
-			}
-		}
 	}
 
 	discovered := make(map[netip.Addr]net.HardwareAddr)
@@ -76,45 +67,30 @@ func (s *Scanner) ScanNetwork(ctx context.Context, progressCallback func()) ([]H
 
 	// ARP Requests senden
 	for addr := first; s.Target.Contains(addr); addr = addr.Next() {
-		// Netzwerk- und Broadcast-Adressen überspringen (zählen als Fortschritt)
+		// Netz- und Broadcast-Adresse zählen nicht als Fortschritt, da sie
+		// auch in IPCount() nicht enthalten sind.
 		if addr == first || addr == last {
-			if progressCallback != nil {
-				progressCallback()
-			}
 			if addr == last {
 				break
 			}
 			continue
 		}
 
-		// Spezialfälle
-		if addr.IsUnspecified() || addr.IsLoopback() || addr.IsMulticast() {
+		// Spezialfälle und eigene IPs überspringen, aber als Fortschritt zählen
+		if addr.IsUnspecified() || addr.IsLoopback() || addr.IsMulticast() || localIPs[addr] {
 			if progressCallback != nil {
 				progressCallback()
 			}
 			continue
 		}
 
-		// Lokale Interface-IP überspringen (zählt als Fortschritt)
-		if localIPs[addr] {
-			if progressCallback != nil {
-				progressCallback()
-			}
-			continue
-		}
-
-		// ARP Request senden
 		_ = client.Request(addr)
 		if progressCallback != nil {
 			progressCallback()
 		}
 
-		// Kurze Pause, um das Netzwerk nicht zu überfluten und UI Zeit zum Atmen zu geben
+		// Kurze Pause, um das Netzwerk nicht zu überfluten und der UI Zeit zum Atmen zu geben
 		time.Sleep(1 * time.Millisecond)
-
-		if addr == last {
-			break
-		}
 	}
 
 	// Kurze Zeit warten, damit letzte Antworten eintreffen können
@@ -130,58 +106,14 @@ func (s *Scanner) ScanNetwork(ctx context.Context, progressCallback func()) ([]H
 	// Warten auf mDNS Ergebnisse
 	iotResults := <-iotChan
 
-	// Für alle gefundenen IPs nun Hostname und Vendor ermitteln
-	hosts := make([]Host, 0)
-	var wg sync.WaitGroup
-	var muHosts sync.Mutex
-
+	// Snapshot der gefundenen Hosts ziehen, damit der Listener-State nicht
+	// während der Anreicherung gelesen wird
 	mu.Lock()
+	snapshot := make(map[netip.Addr]net.HardwareAddr, len(discovered))
 	for ip, mac := range discovered {
-		wg.Add(1)
-		go func(targetIP netip.Addr, targetMAC net.HardwareAddr) {
-			defer wg.Done()
-
-			hostname := ""
-			ctxLookup, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-			hostnames, _ := net.DefaultResolver.LookupAddr(ctxLookup, targetIP.String())
-			cancel()
-			if len(hostnames) > 0 {
-				hostname = hostnames[0]
-			}
-
-			muHosts.Lock()
-			services := iotResults[targetIP]
-			deviceType := ""
-			for _, srv := range services {
-				lowSrv := strings.ToLower(srv)
-				if strings.Contains(lowSrv, "_googlecast") || strings.Contains(lowSrv, "_airplay") || strings.Contains(lowSrv, "_spotify") {
-					deviceType = "Media/Streaming"
-				} else if strings.Contains(lowSrv, "_meshcop") {
-					deviceType = "Thread Device"
-				} else if strings.Contains(lowSrv, "_matter") {
-					deviceType = "Matter Device"
-				} else if strings.Contains(lowSrv, "_hap") || strings.Contains(lowSrv, "_hue") {
-					deviceType = "Smart Home"
-				} else if strings.Contains(lowSrv, "_printer") || strings.Contains(lowSrv, "_ipp") {
-					deviceType = "Printer"
-				} else if strings.Contains(lowSrv, "_sonos") {
-					deviceType = "Sonos Speaker"
-				}
-			}
-
-			hosts = append(hosts, Host{
-				IP:         targetIP,
-				MAC:        targetMAC,
-				Hostname:   hostname,
-				Vendor:     LookupVendor(targetMAC.String()),
-				DeviceType: deviceType,
-				Services:   services,
-			})
-			muHosts.Unlock()
-		}(ip, mac)
+		snapshot[ip] = mac
 	}
 	mu.Unlock()
 
-	wg.Wait()
-	return hosts, nil
+	return buildHosts(ctx, snapshot, iotResults), nil
 }
