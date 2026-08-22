@@ -4,6 +4,8 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +35,7 @@ func classifyServices(services []string) string {
 
 // buildHosts reichert die gefundenen IP/MAC-Paare parallel mit Reverse-DNS-Hostname,
 // Hersteller und mDNS-Diensten an. Wird von allen Plattform-Implementierungen genutzt.
-func buildHosts(ctx context.Context, discovered map[netip.Addr]net.HardwareAddr, iotResults map[netip.Addr][]string) []Host {
+func buildHosts(ctx context.Context, discovered map[netip.Addr]net.HardwareAddr, iotResults map[netip.Addr][]string, localIPs map[netip.Addr]bool) []Host {
 	hosts := make([]Host, 0, len(discovered))
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -51,6 +53,16 @@ func buildHosts(ctx context.Context, discovered map[netip.Addr]net.HardwareAddr,
 				hostname = hostnames[0]
 			}
 
+			isLocal := localIPs[targetIP]
+
+			// Der eigene Rechner ist per Reverse-DNS oft nicht auflösbar;
+			// der lokale Hostname ist dann die bessere Auskunft.
+			if isLocal && hostname == "" {
+				if name, err := os.Hostname(); err == nil {
+					hostname = name
+				}
+			}
+
 			services := iotResults[targetIP]
 			host := Host{
 				IP:         targetIP,
@@ -59,6 +71,7 @@ func buildHosts(ctx context.Context, discovered map[netip.Addr]net.HardwareAddr,
 				Vendor:     LookupVendor(targetMAC.String()),
 				DeviceType: classifyServices(services),
 				Services:   services,
+				IsLocal:    isLocal,
 			}
 
 			mu.Lock()
@@ -68,7 +81,93 @@ func buildHosts(ctx context.Context, discovered map[netip.Addr]net.HardwareAddr,
 	}
 
 	wg.Wait()
-	return hosts
+
+	// Stabile Reihenfolge - ohne das wechselt die Liste bei jedem Scan, weil
+	// die Hosts aus einer Map stammen.
+	sort.Slice(hosts, func(i, j int) bool { return hosts[i].IP.Less(hosts[j].IP) })
+
+	return dedupeByHostname(hosts)
+}
+
+// dedupeByHostname fasst Einträge mit gleichem Hostnamen zusammen. Ein Router
+// mit Proxy-ARP beantwortet ARP-Anfragen für mehrere IPs mit seiner eigenen
+// MAC - dasselbe Gerät erscheint dann mehrfach in der Liste. Hosts ohne
+// Hostnamen bleiben unangetastet, da sie sich nicht zuordnen lassen.
+//
+// Erwartet eine nach IP sortierte Liste: der erste Treffer gewinnt, damit
+// die niedrigste IP als Repräsentant erhalten bleibt.
+func dedupeByHostname(hosts []Host) []Host {
+	indexByName := make(map[string]int)
+	out := make([]Host, 0, len(hosts))
+
+	for _, host := range hosts {
+		key := strings.ToLower(strings.TrimSuffix(host.Hostname, "."))
+		if key == "" {
+			out = append(out, host)
+			continue
+		}
+
+		idx, seen := indexByName[key]
+		if !seen {
+			indexByName[key] = len(out)
+			out = append(out, host)
+			continue
+		}
+
+		out[idx] = mergeHost(out[idx], host)
+	}
+
+	return out
+}
+
+// mergeHost übernimmt in den bestehenden Eintrag, was dort noch fehlt.
+func mergeHost(keep, other Host) Host {
+	if keep.DeviceType == "" {
+		keep.DeviceType = other.DeviceType
+	}
+	if keep.Vendor == "Unknown Vendor" && other.Vendor != "" {
+		keep.Vendor = other.Vendor
+	}
+	keep.IsLocal = keep.IsLocal || other.IsLocal
+	keep.Services = mergeServices(keep.Services, other.Services)
+	return keep
+}
+
+// mergeServices vereinigt zwei Dienstlisten ohne Duplikate.
+func mergeServices(a, b []string) []string {
+	seen := make(map[string]bool, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+
+	for _, list := range [][]string{a, b} {
+		for _, s := range list {
+			if seen[s] {
+				continue
+			}
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// addLocalHost ergänzt den eigenen Rechner. Er beantwortet die eigenen
+// ARP-Anfragen nicht und fehlt daher in der Discovery, gehört aber in die
+// Übersicht.
+func (s *Scanner) addLocalHost(discovered map[netip.Addr]net.HardwareAddr, localIPs map[netip.Addr]bool) {
+	mac := s.Interface.HardwareAddr
+	if len(mac) == 0 {
+		return
+	}
+
+	for ip := range localIPs {
+		if s.Target.Contains(ip) {
+			discovered[ip] = mac
+		}
+	}
 }
 
 // localIPv4s liefert die eigenen IPv4-Adressen des Interfaces.

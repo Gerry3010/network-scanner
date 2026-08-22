@@ -115,5 +115,7 @@ func (s *Scanner) ScanNetwork(ctx context.Context, progressCallback func()) ([]H
 	}
 	mu.Unlock()
 
-	return buildHosts(ctx, snapshot, iotResults), nil
+	s.addLocalHost(snapshot, localIPs)
+
+	return buildHosts(ctx, snapshot, iotResults, localIPs), nil
 }

@@ -22,6 +22,7 @@ type Host struct {
 	DeviceType string           // Kategorisierter Gerätetyp (z.B. "Smart Home")
 	Services   []string         // Liste der via mDNS gefundenen Dienste
 	Ports      []Port           // Liste der gefundenen offenen Ports
+	IsLocal    bool             // true, wenn dies der Rechner ist, auf dem der Scan läuft
 }
 
 // Port repräsentiert einen Netzwerk-Port und seinen Status.

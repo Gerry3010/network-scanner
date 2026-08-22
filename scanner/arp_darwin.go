@@ -121,8 +121,10 @@ sweep:
 		return nil, err
 	}
 
+	s.addLocalHost(discovered, localIPs)
+
 	iotResults := <-iotChan
-	return buildHosts(ctx, discovered, iotResults), nil
+	return buildHosts(ctx, discovered, iotResults, localIPs), nil
 }
 
 // probeHost sendet ein einzelnes UDP-Byte an die Adresse, um die

@@ -78,26 +78,39 @@ type item struct {
 	host scanner.Host
 }
 
-func (i item) Title() string {
-	emoji := "💻"
-	switch i.host.DeviceType {
-	case "Thread Device":
-		emoji = "🧵"
-	case "Matter Device":
-		emoji = "♾️"
-	case "Smart Home":
-		emoji = "🏠"
-	case "Media/Streaming":
-		emoji = "📺"
-	case "Printer":
-		emoji = "🖨️"
-	case "Sonos Speaker":
-		emoji = "🔊"
+// deviceEmoji waehlt das Symbol fuer einen Host. Der eigene Rechner bekommt
+// ein eigenes, damit er in der Liste sofort ins Auge faellt.
+func deviceEmoji(h scanner.Host) string {
+	if h.IsLocal {
+		return "⭐"
 	}
+
+	switch h.DeviceType {
+	case "Thread Device":
+		return "🧵"
+	case "Matter Device":
+		return "♾️"
+	case "Smart Home":
+		return "🏠"
+	case "Media/Streaming":
+		return "📺"
+	case "Printer":
+		return "🖨️"
+	case "Sonos Speaker":
+		return "🔊"
+	}
+	return "💻"
+}
+
+func (i item) Title() string {
+	emoji := deviceEmoji(i.host)
 
 	// Wir nutzen ein einfaches Padding. lipgloss.Width wird später zur Ausrichtung verwendet.
 	title := fmt.Sprintf("%s %s ", emoji, i.host.IP.String())
-	if i.host.DeviceType != "" {
+	switch {
+	case i.host.IsLocal:
+		title = fmt.Sprintf("%s (dieses Gerät)", title)
+	case i.host.DeviceType != "":
 		title = fmt.Sprintf("%s (%s)", title, i.host.DeviceType)
 	}
 	return title
@@ -424,21 +437,7 @@ func (m model) renderDetail() string {
 		return ""
 	}
 
-	emoji := "💻"
-	switch selected.host.DeviceType {
-	case "Thread Device":
-		emoji = "🧵"
-	case "Matter Device":
-		emoji = "♾️"
-	case "Smart Home":
-		emoji = "🏠"
-	case "Media/Streaming":
-		emoji = "📺"
-	case "Printer":
-		emoji = "🖨️"
-	case "Sonos Speaker":
-		emoji = "🔊"
-	}
+	emoji := deviceEmoji(selected.host)
 
 	var sb strings.Builder
 	// Wir nutzen runewidth, um sicherzugehen, dass die erste Zeile korrekt gerendert wird
@@ -453,6 +452,9 @@ func (m model) renderDetail() string {
 	sb.WriteString(fmt.Sprintf("  Vendor:   %s\n", selected.host.Vendor))
 	if selected.host.DeviceType != "" {
 		sb.WriteString(fmt.Sprintf("  Typ:      %s\n", selected.host.DeviceType))
+	}
+	if selected.host.IsLocal {
+		sb.WriteString("  Typ:      Dieses Gerät\n")
 	}
 
 	if len(selected.host.Services) > 0 {
