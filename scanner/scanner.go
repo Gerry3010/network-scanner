@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,7 @@ type Port struct {
 type Scanner struct {
 	Interface *net.Interface
 	Target    netip.Prefix
+	Ports     []int // zu scannende Ports; leer bedeutet defaultPorts
 }
 
 // NewScanner erstellt einen neuen Scanner für das angegebene Interface.
@@ -87,6 +89,7 @@ func NewScanner(ifaceName string, target string) (*Scanner, error) {
 	return &Scanner{
 		Interface: iface,
 		Target:    prefix,
+		Ports:     append([]int(nil), defaultPorts...),
 	}, nil
 }
 
@@ -139,27 +142,42 @@ var serviceTypes = []string{
 	"_ipp._tcp",
 }
 
-// ScanPorts scannt gängige Ports eines Hosts
-func (s *Scanner) ScanPorts(ctx context.Context, ip string) []Port {
-	// Gängige Ports + IoT/Home Automation Ports
-	commonPorts := []int{
-		21, 22, 23, 25, 53, 80, 110, 143, 443, 445, // Standard
-		554,                    // RTSP (Kameras)
-		1900,                   // SSDP
-		3306, 3389, 5432, 8080, // Datenbanken/Remote/Dev
-		5000,       // Sonos
-		5683,       // CoAP (Zigbee/Matter/IoT)
-		8008, 8009, // Google Cast
-		51827, // Homebridge
+// portScanWorkers begrenzt die parallelen Verbindungsversuche. Ohne Grenze
+// wuerde eine grosse konfigurierte Portliste ebenso viele Goroutinen und
+// Sockets auf einmal oeffnen.
+const portScanWorkers = 128
+
+// PortList liefert die konfigurierten Ports, ersatzweise die Standardliste.
+func (s *Scanner) PortList() []int {
+	if len(s.Ports) > 0 {
+		return s.Ports
 	}
+	return defaultPorts
+}
+
+// ScanPorts scannt die konfigurierten Ports eines Hosts.
+// Das Ergebnis ist aufsteigend nach Portnummer sortiert.
+func (s *Scanner) ScanPorts(ctx context.Context, ip string) []Port {
 	var ports []Port
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 
-	for _, port := range commonPorts {
+	sem := make(chan struct{}, portScanWorkers)
+
+	for _, port := range s.PortList() {
+		select {
+		case <-ctx.Done():
+			wg.Wait()
+			sortPorts(ports)
+			return ports
+		case sem <- struct{}{}:
+		}
+
 		wg.Add(1)
 		go func(p int) {
 			defer wg.Done()
+			defer func() { <-sem }()
+
 			address := fmt.Sprintf("%s:%d", ip, p)
 			d := net.Dialer{Timeout: 500 * time.Millisecond}
 			conn, err := d.DialContext(ctx, "tcp", address)
@@ -171,8 +189,17 @@ func (s *Scanner) ScanPorts(ctx context.Context, ip string) []Port {
 			}
 		}(port)
 	}
+
 	wg.Wait()
+
+	// Die Ports werden nebenlaeufig gefunden und landen daher in zufaelliger
+	// Reihenfolge in der Liste.
+	sortPorts(ports)
 	return ports
+}
+
+func sortPorts(ports []Port) {
+	sort.Slice(ports, func(i, j int) bool { return ports[i].Number < ports[j].Number })
 }
 
 func lastAddr(p netip.Prefix) netip.Addr {

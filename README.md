@@ -7,7 +7,7 @@ Ein leistungsstarker, interaktiver Netzwerkscanner in Go mit einer modernen Bubb
 - **ARP-Scan**: Schnelle Identifizierung aller Geräte im lokalen Netzwerk.
 - **Hersteller-Erkennung**: Automatische Identifizierung des Hardware-Herstellers basierend auf einer integrierten Datenbank mit über 39.000 Einträgen.
 - **IoT/Smart-Home Discovery**: Erkennt Matter, Thread, HomeKit, Sonos und andere Dienste via mDNS.
-- **Integrierter Portscanner**: Scannt gängige und IoT-spezifische Ports für ausgewählte Geräte.
+- **Integrierter Portscanner**: Scannt gängige und IoT-spezifische Ports für ausgewählte Geräte; die Portliste ist zur Laufzeit konfigurierbar.
 - **Interaktive TUI**: Moderne Split-View-Oberfläche mit Emojis und Fortschrittsanzeige.
 - **Flexibel**: Konfigurierbare IP-Ranges (CIDR) und Filterung nach Herstellern.
 - **Plattformübergreifend**: Vollständige Geräte-Discovery unter Linux und macOS; unter Windows steht nur der Portscanner zur Verfügung.
@@ -52,6 +52,7 @@ Ohne `-i` wird das erste aktive Interface mit IPv4-Adresse automatisch gewählt.
 - `Enter`: Portscan für das ausgewählte Gerät ausführen
 - `f`: Liste nach Hersteller filtern
 - `t`: IP-Range (Subnetz) konfigurieren
+- `p`: Zu scannende Ports konfigurieren (z.B. `22,80,443` oder `8000-8010`)
 - `q` / `Strg+C`: Anwendung beenden
 
 ## Screenshots

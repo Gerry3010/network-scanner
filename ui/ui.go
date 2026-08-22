@@ -34,20 +34,21 @@ var (
 )
 
 type keyMap struct {
-	Scan     key.Binding
-	PortScan key.Binding
-	Filter   key.Binding
-	Config   key.Binding
-	Quit     key.Binding
+	Scan       key.Binding
+	PortScan   key.Binding
+	Filter     key.Binding
+	Config     key.Binding
+	PortConfig key.Binding
+	Quit       key.Binding
 }
 
 func (k keyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Scan, k.PortScan, k.Filter, k.Config, k.Quit}
+	return []key.Binding{k.Scan, k.PortScan, k.Filter, k.Config, k.PortConfig, k.Quit}
 }
 
 func (k keyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
-		{k.Scan, k.PortScan, k.Filter, k.Config, k.Quit},
+		{k.Scan, k.PortScan, k.Filter, k.Config, k.PortConfig, k.Quit},
 	}
 }
 
@@ -67,6 +68,10 @@ var keys = keyMap{
 	Config: key.NewBinding(
 		key.WithKeys("t"),
 		key.WithHelp("t", "config ip range"),
+	),
+	PortConfig: key.NewBinding(
+		key.WithKeys("p"),
+		key.WithHelp("p", "config ports"),
 	),
 	Quit: key.NewBinding(
 		key.WithKeys("q", "ctrl+c"),
@@ -138,6 +143,8 @@ type model struct {
 	ifaceName    string
 	scanning     bool
 	configMode   bool
+	portConfig   bool
+	portErr      error
 	filterMode   bool
 	vendorList   list.Model
 	allHosts     []scanner.Host
@@ -172,6 +179,30 @@ func (m model) Init() tea.Cmd {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
+		if m.portConfig {
+			switch msg.String() {
+			case "enter":
+				ports, err := scanner.ParsePortList(m.textInput.Value())
+				if err != nil {
+					// Dialog bleibt offen - ein Tippfehler soll nicht in den
+					// Fehlerbildschirm fuehren, der nur noch Beenden anbietet.
+					m.portErr = err
+					return m, nil
+				}
+				m.scanner.Ports = ports
+				m.portErr = nil
+				m.portConfig = false
+				return m, nil
+			case "esc":
+				m.portConfig = false
+				m.portErr = nil
+				return m, nil
+			}
+			var cmd tea.Cmd
+			m.textInput, cmd = m.textInput.Update(msg)
+			return m, cmd
+		}
+
 		if m.configMode {
 			switch msg.String() {
 			case "enter":
@@ -263,7 +294,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case key.Matches(msg, m.keys.Config):
 			if !m.scanning {
 				m.configMode = true
+				m.textInput.CharLimit = 18
+				m.textInput.Width = 20
 				m.textInput.SetValue(m.scanner.Target.String())
+				m.textInput.CursorEnd()
+				return m, textinput.Blink
+			}
+		case key.Matches(msg, m.keys.PortConfig):
+			if !m.scanning {
+				m.portConfig = true
+				m.portErr = nil
+				// Portlisten sind laenger als eine CIDR-Angabe
+				m.textInput.CharLimit = 200
+				m.textInput.Width = 60
+				m.textInput.SetValue(scanner.FormatPortList(m.scanner.PortList()))
+				m.textInput.CursorEnd()
 				return m, textinput.Blink
 			}
 		case key.Matches(msg, m.keys.PortScan):
@@ -370,7 +415,16 @@ func (m model) View() string {
 	}
 
 	var s string
-	if m.configMode {
+	if m.portConfig {
+		s = fmt.Sprintf(
+			"\n  Portscan konfigurieren (z.B. 22,80,443 oder 8000-8010):\n\n  %s\n",
+			m.textInput.View(),
+		)
+		if m.portErr != nil {
+			s += "\n  " + lipgloss.NewStyle().Foreground(lipgloss.Color("203")).Render(m.portErr.Error()) + "\n"
+		}
+		s += "\n  (Enter zum Bestätigen, Esc zum Abbrechen)"
+	} else if m.configMode {
 		s = fmt.Sprintf(
 			"\n  IP Range konfigurieren (CIDR Format):\n\n  %s\n\n  (Enter zum Bestätigen, Esc zum Abbrechen)",
 			m.textInput.View(),
