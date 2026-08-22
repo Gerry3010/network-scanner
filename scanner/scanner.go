@@ -11,8 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/grandcat/zeroconf"
 )
 
 // Host repräsentiert ein im Netzwerk gefundenes Gerät.
@@ -123,6 +121,23 @@ func defaultInterface() (*net.Interface, error) {
 	return nil, fmt.Errorf("kein aktives Netzwerkinterface mit IPv4-Adresse gefunden")
 }
 
+// serviceTypes sind die mDNS-Dienste, nach denen gesucht wird.
+// Die eigentliche Suche ist plattformabhaengig: siehe mdns_darwin.go und
+// mdns_other.go.
+var serviceTypes = []string{
+	"_googlecast._tcp",
+	"_hap._tcp",
+	"_sonos._tcp",
+	"_spotify-connect._tcp",
+	"_airplay._tcp",
+	"_meshcop._udp", // Thread Border Router
+	"_matter._tcp",
+	"_matterc._udp",
+	"_hue._tcp",
+	"_printer._tcp",
+	"_ipp._tcp",
+}
+
 // ScanPorts scannt gängige Ports eines Hosts
 func (s *Scanner) ScanPorts(ctx context.Context, ip string) []Port {
 	// Gängige Ports + IoT/Home Automation Ports
@@ -157,67 +172,6 @@ func (s *Scanner) ScanPorts(ctx context.Context, ip string) []Port {
 	}
 	wg.Wait()
 	return ports
-}
-
-// DiscoverIoT nutzt mDNS, um Home-Automation-Geräte und andere Dienste zu finden
-func (s *Scanner) DiscoverIoT(ctx context.Context) map[netip.Addr][]string {
-	results := make(map[netip.Addr][]string)
-	var mu sync.Mutex
-
-	resolver, err := zeroconf.NewResolver(nil)
-	if err != nil {
-		return results
-	}
-
-	// Liste der zu suchenden Services
-	serviceTypes := []string{
-		"_googlecast._tcp",
-		"_hap._tcp",
-		"_sonos._tcp",
-		"_spotify-connect._tcp",
-		"_airplay._tcp",
-		"_meshcop._udp", // Thread Border Router
-		"_matter._tcp",
-		"_matterc._udp",
-		"_hue._tcp",
-		"_printer._tcp",
-		"_ipp._tcp",
-	}
-
-	var wg sync.WaitGroup
-	for _, serviceType := range serviceTypes {
-		wg.Add(1)
-		go func(st string) {
-			defer wg.Done()
-			entries := make(chan *zeroconf.ServiceEntry)
-
-			// Wir scannen für kurze Zeit parallel zum ARP-Scan
-			subCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			defer cancel()
-
-			err := resolver.Browse(subCtx, st, "local.", entries)
-			if err != nil {
-				return
-			}
-
-			for entry := range entries {
-				for _, ip := range entry.AddrIPv4 {
-					if addr, ok := netip.AddrFromSlice(ip); ok {
-						mu.Lock()
-						desc := entry.ServiceInstanceName()
-						// Wenn der Dienstname kryptisch ist, hängen wir den Service-Typ an
-						if len(desc) < 3 || strings.Contains(desc, "-") {
-							desc = fmt.Sprintf("%s (%s)", desc, st)
-						}
-						results[addr] = append(results[addr], desc)
-						mu.Unlock()
-					}
-				}
-			}
-		}(serviceType)
-	}
-	wg.Wait()
-	return results
 }
 
 func lastAddr(p netip.Prefix) netip.Addr {

@@ -1,3 +1,6 @@
 # Build-Artefakte
 /dist/
 /network-scanner-darwin
+
+# Versehentlich eingechecktes Build-Artefakt
+/network-scanner

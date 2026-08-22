@@ -140,7 +140,14 @@ type progressMsg float64
 type errMsg error
 
 func (m model) Init() tea.Cmd {
-	return nil
+	// Der Scan startet sofort. Ohne das oeffnet die App mit einer leeren
+	// Liste, und man muss erst 's' druecken - beim Start per Doppelklick
+	// ist das kein brauchbarer Einstieg.
+	return tea.Batch(
+		m.spinner.Tick,
+		m.scanNetworkCmd(),
+		waitForProgress(m.progressChan),
+	)
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -500,6 +507,10 @@ func StartApp(iface string, target string) error {
 		help:         help.New(),
 		keys:         keys,
 		progressChan: make(chan struct{}, 100),
+
+		// Passend zum Auto-Scan in Init()
+		scanning: true,
+		total:    s.IPCount(),
 	}
 
 	p := tea.NewProgram(m, tea.WithAltScreen())
