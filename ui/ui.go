@@ -80,6 +80,12 @@ type item struct {
 
 // deviceEmoji waehlt das Symbol fuer einen Host. Der eigene Rechner bekommt
 // ein eigenes, damit er in der Liste sofort ins Auge faellt.
+//
+// Nur Symbole verwenden, die von sich aus in Emoji-Darstellung erscheinen
+// (Emoji_Presentation=Yes). Zeichen, die dafuer einen Variation Selector
+// (U+FE0F) brauchen, zerlegen die Ausrichtung: Terminal.app rechnet sie eine
+// Spalte breit, zeichnet den Glyph aber zwei Spalten breit - er ueberdeckt
+// dann das folgende Leerzeichen. TestDeviceEmojiWidth haelt das fest.
 func deviceEmoji(h scanner.Host) string {
 	if h.IsLocal {
 		return "⭐"
@@ -89,13 +95,13 @@ func deviceEmoji(h scanner.Host) string {
 	case "Thread Device":
 		return "🧵"
 	case "Matter Device":
-		return "♾️"
+		return "🧩"
 	case "Smart Home":
 		return "🏠"
 	case "Media/Streaming":
 		return "📺"
 	case "Printer":
-		return "🖨️"
+		return "📠"
 	case "Sonos Speaker":
 		return "🔊"
 	}
